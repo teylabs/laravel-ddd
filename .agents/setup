@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb to run laravel-ddd's gates: PHP 8.5, Composer and the PHP dependencies.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { printf '\n==> %s (%s)\n' "$1" "$(date +%T)"; }
+
+PHP_VERSION=8.5
+PHP_PACKAGES=(cli curl mbstring xml zip sqlite3 intl bcmath gd)
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+
+if ! command -v "php$PHP_VERSION" >/dev/null 2>&1; then
+    step "Installing PHP $PHP_VERSION"
+    if [ ! -f /etc/apt/sources.list.d/php.list ]; then
+        $SUDO apt-get update -qq
+        $SUDO apt-get install -y -qq ca-certificates curl lsb-release >/dev/null
+        $SUDO curl -fsSL --compressed -o /usr/share/keyrings/deb.sury.org-php.gpg https://packages.sury.org/php/apt.gpg
+        echo "deb [signed-by=/usr/share/keyrings/deb.sury.org-php.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" \
+            | $SUDO tee /etc/apt/sources.list.d/php.list >/dev/null
+    fi
+    $SUDO apt-get update -qq
+    $SUDO apt-get install -y -qq "${PHP_PACKAGES[@]/#/php$PHP_VERSION-}" unzip >/dev/null
+fi
+$SUDO update-alternatives --set php "/usr/bin/php$PHP_VERSION" >/dev/null
+
+if ! command -v composer >/dev/null 2>&1; then
+    step "Installing Composer"
+    $SUDO curl -fsSL --compressed -o /usr/local/bin/composer https://getcomposer.org/download/latest-stable/composer.phar
+    $SUDO chmod +x /usr/local/bin/composer
+fi
+
+
+step "Installing PHP dependencies"
+composer install --no-interaction --no-progress --prefer-dist
+
+step "Done"
+php -v | head -1
+composer --version
