@@ -60,17 +60,42 @@ jobs:
           echo "::add-matcher::${{ runner.tool_cache }}/phpunit.json"
 
       - name: Install dependencies
+        # Same handling as compatibility.yml: composer's own output is captured
+        # to its own file for the classifier, and this step always exits 0 so
+        # the classification decides what happens next.
         shell: bash
         run: |
+          # The --no-update require stays under set -e: if it fails the step
+          # fails, and its output never reaches the advisory classifier.
+          set -e
           composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" "nesbot/carbon:${{ matrix.carbon }}" "pestphp/pest:${{ matrix.pest }}" "pestphp/pest-plugin-laravel:${{ matrix['pest-plugin'] }}" --no-interaction --no-update
-          composer update --${{ matrix.stability }} --prefer-dist --no-interaction
+
+          set +e
+          composer update --${{ matrix.stability }} --prefer-dist --no-interaction > "${RUNNER_TEMP}/install.log" 2>&1
+          echo $? > "${RUNNER_TEMP}/install.exit"
+          set -e
+
+          cat "${RUNNER_TEMP}/install.log"
+          exit 0
+
+      - name: Classify install result
+        # When composer's default advisory policy blocks every release this job
+        # could resolve, there is nothing to test: the job is reported as
+        # COVERAGE UNAVAILABLE (a warning, never a pass) and the remaining
+        # steps are skipped. Any failure not proven to be advisory-only fails
+        # the job.
+        id: result
+        shell: bash
+        run: bash .github/scripts/handle-install-result.sh "P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}" "run-tests" "${RUNNER_TEMP}/install.log" "${RUNNER_TEMP}/install.exit"
 
       - name: Report resolved versions
         # The matrix label is not evidence of what installed: "11.*" can resolve
         # to 11.x-dev, and prefer-lowest routinely lands above the declared
         # floor. Record the resolved set where it is actually readable.
+        if: steps.result.outputs.status == 'success'
         shell: bash
         run: bash .github/scripts/report-resolved-versions.sh "P${{ matrix.php }} - L${{ matrix.laravel }} - ${{ matrix.stability }} - ${{ matrix.os }}"
 
       - name: Execute tests
+        if: steps.result.outputs.status == 'success'
         run: vendor/bin/pest --ci --no-coverage
